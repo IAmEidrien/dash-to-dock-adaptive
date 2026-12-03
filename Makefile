@@ -13,6 +13,7 @@ BASE_MODULES = extension.js \
 EXTRA_MODULES = \
                 appSpread.js \
                 dash.js \
+                dockFit.js \
                 docking.js \
                 fileDragFocus.js \
                 launcherVisibility.js \
