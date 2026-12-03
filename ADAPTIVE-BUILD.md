@@ -120,7 +120,17 @@ checkout without deleting that history or changing personal settings.
 - Workspace navigation uses Mutter workspace activation rather than `Main.activateWindow()`, so Overview stays open. Leaving an icon cancels its pending hover timer. Enabling optional focus adds a focus request after navigation.
 - Adds **Prioritize applications when dock is crowded** (disabled by default). The adaptive dock now uses a staged degradation policy: first try the complete requested dock at the user's preferred icon size; if that does not fit, temporarily hide Show Applications, Trash, and mounted volumes/devices; only if the primary application icons still do not fit are they allowed to shrink; scrolling remains the final fallback once even the minimum icon size is insufficient. User preferences and location monitors stay intact, so secondary items return automatically when space is available again.
 - Crowding is decided from the full desired layout at the preferred/max icon size even while secondary items are hidden, preventing hide/show oscillation and preventing a previously-shrunk dock from convincing itself that secondary items still fit. A small hysteresis margin avoids one-pixel allocation jitter near the threshold.
-- The crowding estimate now measures the complete icon tile, including its theme margins, instead of measuring only its inner button. It also allows for Show Applications' separate tile size, the icon row's spacing, and the separator at the preferred icon size. These gaps previously accumulated until the dock looked crowded while the button remained visible.
+- One fitting policy chooses the rendered icon size and secondary-item visibility.
+  It measures each themed tile at its candidate size, including the separator,
+  Show Applications in its actual container, and padding and spacing at each
+  container level. The planner compares lengths in stage pixels and converts
+  logical icon-size changes using the theme scale factor.
+- The GNOME 46 Wayland layout probe measures both the settled actor length and
+  the actual scroll adjustment, exercising suppression, shrinking, restoration,
+  fixed sizing, and launcher removal. Run
+  `python3 tests/native/dock-lifecycle-run.py --fit --position 3 --scale 2 --output /tmp/dock-fit`
+  for a left dock at 200% scaling; use position 2 for a bottom dock, scale 1 for
+  standard scaling, and `--theme FILE` to load a theme stylesheet.
 - In fixed-icon-size mode this naturally reduces to full-layout → apps-only → scrolling, because icon shrinking is disabled. In adaptive-size mode it becomes full-layout/preferred-size → apps-only/preferred-size → apps-only/shrunk → apps-only/scrolling.
 
 - Adds **Automatically avoid joined monitor edges**. When another display
