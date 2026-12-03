@@ -11,6 +11,7 @@ import time
 
 p = argparse.ArgumentParser()
 p.add_argument('--cpu', action='store_true')
+p.add_argument('--fit', action='store_true')
 p.add_argument('--position', type=int, choices=range(4), default=2)
 p.add_argument('--scale', type=int, choices=[1, 2], default=1)
 p.add_argument('--theme', type=Path)
@@ -40,11 +41,11 @@ subprocess.run(['glib-compile-schemas', '--strict', str(target / 'schemas')], ch
 probe = extensions / 'd2d-review@eidrien.local'
 probe.mkdir()
 (probe / 'metadata.json').write_text(json.dumps(dict(uuid=probe.name, name='D2D review probe', description='Isolated PR review', **{'shell-version':['46']})))
-shutil.copy(Path(__file__).with_name('cpu-activity.js' if a.cpu else 'dock-lifecycle.js'), probe / 'extension.js')
+shutil.copy(Path(__file__).with_name('dock-fit.js' if a.fit else 'cpu-activity.js' if a.cpu else 'dock-lifecycle.js'), probe / 'extension.js')
 shutil.copy(Path(__file__).with_name('cpu-client.js' if a.cpu else 'dock-client.js'), root / 'client.js')
 apps = root / 'data/applications'
 apps.mkdir()
-for name in ['First', 'Second']:
+for name in ['First', 'Second', 'Third', 'Fourth', 'Fifth'] if a.fit else ['First', 'Second']:
     appid = f'org.eidrien.D2DReview{name}'
     (apps / f'{appid}.desktop').write_text(f'[Desktop Entry]\nType=Application\nName={name} review client\nExec=gjs -m {root}/client.js {appid}\nIcon=utilities-terminal\nStartupWMClass={appid}\n')
 env = dict(os.environ, D2D_BASELINE='1' if a.baseline else '', REVIEW_ROOT=str(root), REVIEW_POSITION=str(a.position), REVIEW_SCALE=str(a.scale), LIBGL_ALWAYS_SOFTWARE='1', GALLIUM_DRIVER='llvmpipe',
@@ -90,6 +91,9 @@ with (root/'shell.log').open('w') as log:
             time.sleep(1)
         else:
             raise TimeoutError(str(root))
+    except (RuntimeError, TimeoutError):
+        print('\n'.join((root / 'shell.log').read_text(errors='replace').splitlines()[-120:]), flush=True)
+        raise
     finally:
         try:
             os.killpg(process.pid,signal.SIGTERM)

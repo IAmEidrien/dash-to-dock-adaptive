@@ -1,4 +1,5 @@
 // -*- mode: js; js-indent-level: 4; indent-tabs-mode: nil -*-
+import {planDockFit} from './dockFit.js';
 import {visibleApp} from './launcherVisibility.js';
 import {DockActivityMode} from './activityIndicator.js';
 
@@ -186,6 +187,7 @@ export const DockDash = GObject.registerClass({
         // on the available space. This is presentation state only; the user's
         // Show Applications / Trash / Mounts preferences remain untouched.
         this._adaptiveAppsOnlyMode = false;
+        this._fit = null;
 
         this._dashContainer = new St.BoxLayout({
             name: 'dashtodockDashContainer',
@@ -283,6 +285,8 @@ export const DockDash = GObject.registerClass({
             if (this._box.mapped)
                 this._queueRedisplay();
         });
+        this._signalsHandler.add(St.ThemeContext.get_for_stage(global.stage),
+            'changed', this._queueRedisplay.bind(this));
         this._queueRedisplay();
 
         this._shellSettings = new Gio.Settings({
@@ -462,7 +466,7 @@ export const DockDash = GObject.registerClass({
     vfunc_get_preferred_height(forWidth) {
         const [minHeight, natHeight] = super.vfunc_get_preferred_height.call(this, forWidth);
         if (!this._isHorizontal && this._maxHeight !== -1 && natHeight > this._maxHeight)
-            return [minHeight, this._maxHeight];
+            return [Math.min(minHeight, this._maxHeight), this._maxHeight];
         else
             return [minHeight, natHeight];
     }
@@ -470,7 +474,7 @@ export const DockDash = GObject.registerClass({
     vfunc_get_preferred_width(forHeight) {
         const [minWidth, natWidth] = super.vfunc_get_preferred_width.call(this, forHeight);
         if (this._isHorizontal && this._maxWidth !== -1 && natWidth > this._maxWidth)
-            return [minWidth, this._maxWidth];
+            return [Math.min(minWidth, this._maxWidth), this._maxWidth];
         else
             return [minWidth, natWidth];
     }
@@ -662,8 +666,9 @@ export const DockDash = GObject.registerClass({
     }
 
     _onScrollEvent(actor, event) {
-        // If scroll is not used because the icon is resized, let the scroll event propagate.
-        if (!Docking.DockManager.settings.iconSizeFixed)
+        // Keep wheel events available for workspace and window actions
+        // until the fitting policy reaches its overflow stage.
+        if (!this._fit?.scroll && !this._dragPlaceholder)
             return Clutter.EVENT_PROPAGATE;
 
         // reset timeout to avid conflicts with the mousehover event
@@ -929,274 +934,213 @@ export const DockDash = GObject.registerClass({
         return !!(app?.isTrash || app?.location);
     }
 
-    _dockWouldExceedIconSize(appCount, includeShowApps, hasSeparator,
-        logicalIconSize) {
-        const itemCount = appCount + (includeShowApps ? 1 : 0);
-        if (itemCount <= 0 ||
-            (this._maxWidth === -1 && this._maxHeight === -1) ||
-            !this._container.get_stage())
-            return false;
-
-        const themeNode = this._dashContainer.get_theme_node();
-        const maxAllocation = new Clutter.ActorBox({
-            x1: 0,
-            y1: 0,
-            x2: this._isHorizontal ? this._maxWidth : 42,
-            y2: this._isHorizontal ? 42 : this._maxHeight,
+    _newSeparator() {
+        const separator = new St.Widget({
+            style_class: 'dash-separator',
+            x_align: this._isHorizontal ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER,
+            y_align: this._isHorizontal ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL,
+            reactive: true,
+            track_hover: true,
         });
-        const maxContent = themeNode.get_content_box(maxAllocation);
-        const availSpace = this._isHorizontal
-            ? maxContent.get_width()
-            : maxContent.get_height();
-        // The icons live in _box, not directly in _dashContainer. In
-        // particular, themes can give each DashItemContainer its own margins.
-        // Measuring only the inner button underestimated a crowded dock by
-        // several pixels per application, so Show Applications remained visible
-        // after the complete row had already run out of space.
-        const spacing = Math.max(themeNode.get_length('spacing'),
-            this._box.get_theme_node().get_length('spacing'));
-
-        // Measure theme padding from a real dock button, just as
-        // _adjustIconSize() does. The padding is effectively independent from
-        // logical icon size, so the full requested layout can be evaluated at
-        // a specific candidate size instead of whatever size happens to be
-        // rendered right now.
-        const currentIconActor = this._box.get_children().find(actor =>
-            actor.child &&
-            actor.child._delegate &&
-            actor.child._delegate.icon &&
-            !actor.animatingOut) ?? this._showAppsIcon;
-        const firstIcon = currentIconActor?.child?.icon?.child ??
-            currentIconActor?.icon?.child;
-        if (!firstIcon)
-            return false;
-
-        firstIcon.ensure_style();
-        const [, , iconWidth, iconHeight] = firstIcon.get_preferred_size();
-        const [, , itemWidth, itemHeight] = currentIconActor.get_preferred_size();
-        const currentIconLength = this._isHorizontal ? iconWidth : iconHeight;
-        const itemLength = this._isHorizontal ? itemWidth : itemHeight;
-        const itemExtra = Math.max(0, itemLength - currentIconLength);
-
-        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-        const candidateIconSize = logicalIconSize * scaleFactor;
-        let requiredSpace = itemCount * (candidateIconSize + itemExtra) +
-            Math.max(0, itemCount - 1) * spacing;
-
-        if (includeShowApps) {
-            // The Show Applications tile can have different margins or padding
-            // from an app tile, especially when pinned to the dock edge.
-            const showAppsIcon = this._showAppsIcon.icon?.child;
-            if (showAppsIcon) {
-                const [, , showIconWidth, showIconHeight] =
-                    showAppsIcon.get_preferred_size();
-                const [, , showItemWidth, showItemHeight] =
-                    this._showAppsIcon.get_preferred_size();
-                const showIconLength = this._isHorizontal
-                    ? showIconWidth : showIconHeight;
-                const showItemLength = this._isHorizontal
-                    ? showItemWidth : showItemHeight;
-                requiredSpace += Math.max(0,
-                    showItemLength - showIconLength - itemExtra);
-            }
-        }
-
-        if (hasSeparator) {
-            let separatorLength = this._isHorizontal
-                ? Math.max(1, scaleFactor)
-                : candidateIconSize;
-            if (this._separator) {
-                const [, , separatorWidth, separatorHeight] =
-                    this._separator.get_preferred_size();
-                separatorLength = this._isHorizontal
-                    ? separatorWidth
-                    : separatorHeight + Math.max(0,
-                        candidateIconSize - this.iconSize * scaleFactor);
-            }
-            requiredSpace += separatorLength + spacing;
-        }
-
-        // A tiny hysteresis keeps a one-pixel allocation/scale rounding change
-        // from repeatedly switching the dock between normal and apps-only mode.
-        const hysteresis = 4 * scaleFactor;
-        const threshold = this._adaptiveAppsOnlyMode
-            ? availSpace - hysteresis
-            : availSpace;
-        return requiredSpace > threshold;
+        separator.connect('notify::hover', actor => this._ensureItemVisibility(actor));
+        return separator;
     }
 
-    _shouldUseAdaptiveAppsOnlyMode(fullApps, staticFavoriteCount) {
-        const {settings} = Docking.DockManager;
-        if (!settings.adaptiveAppsOnlyWhenCrowded)
-            return false;
-
-        const secondaryApps = fullApps.filter(app => this._isSecondaryDockApp(app));
-        const includeShowApps = !Main.overview.isDummy && settings.showShowAppsButton;
-
-        // There is nothing to suppress, so apps-only mode would have no effect.
-        if (!secondaryApps.length && !includeShowApps)
-            return false;
-
-        const hasSeparator = staticFavoriteCount > 0 &&
-            staticFavoriteCount < fullApps.length;
-
-        // Adaptive 4 gives application target size priority over secondary
-        // dock content. Evaluate the *complete* requested dock at the user's
-        // preferred/max icon size, not at Dash-to-Dock's smallest shrink size.
-        // If that full layout does not fit, secondary items disappear first.
-        // _adjustIconSize() then works on the apps-only layout: it preserves the
-        // preferred size when possible, shrinks only when applications alone
-        // need more room, and finally lets the scroll view handle overflow once
-        // even the minimum icon size cannot fit.
-        const preferredIconSize =
-            this._availableIconSizes[this._availableIconSizes.length - 1] ?? this.iconSize;
-        return this._dockWouldExceedIconSize(
-            fullApps.length, includeShowApps, hasSeparator, preferredIconSize);
+    _measureAxis(actor) {
+        actor.ensure_style();
+        const sizes = this._isHorizontal
+            ? actor.get_preferred_width(-1) : actor.get_preferred_height(-1);
+        return sizes[1];
     }
 
-    _syncShowAppsButtonForCrowding() {
-        const {settings} = Docking.DockManager;
-        if (!Main.overview.isDummy && settings.showShowAppsButton &&
-            !this._adaptiveAppsOnlyMode)
-            this.showShowAppsButton();
-        else
-            this.hideShowAppsButton();
+    _axisMargins(actor) {
+        return this._isHorizontal
+            ? actor.margin_left + actor.margin_right
+            : actor.margin_top + actor.margin_bottom;
     }
 
-    _adjustIconSize() {
-        // For the icon size, we only consider children which are "proper"
-        // icons (i.e. ignoring drag placeholders) and which are not
-        // animating out (which means they will be destroyed at the end of
-        // the animation)
-        const iconChildren = this._box.get_children().filter(actor => {
-            return actor.child &&
-                   actor.child._delegate &&
-                   actor.child._delegate.icon &&
-                   !actor.animatingOut;
-        });
+    _withTheme(actor, length) {
+        const node = actor.get_theme_node();
+        const [, natural] = this._isHorizontal
+            ? node.adjust_preferred_width(length, length)
+            : node.adjust_preferred_height(length, length);
+        return natural;
+    }
 
-        // Adaptive 4 uses a staged degradation policy. Secondary items are
-        // removed before icon resizing begins, so once apps-only mode is active
-        // the standard Dash-to-Dock sizing algorithm operates only on primary
-        // application targets. If they fit at the preferred size they stay
-        // large; otherwise they shrink through the normal size ladder, and the
-        // scroll view remains the final fallback at the minimum size.
-        if (!this._adaptiveAppsOnlyMode)
-            iconChildren.push(this._showAppsIcon);
+    _measureBox(actor, lengths) {
+        // St.BoxLayout uses the layout manager's spacing after resolving CSS.
+        actor.ensure_style();
+        const inner = lengths.reduce((sum, value) => sum + value, 0) +
+            Math.max(0, lengths.length - 1) * actor.layout_manager.spacing;
+        return this._withTheme(actor, inner) + this._axisMargins(actor);
+    }
 
-        if (this._maxWidth === -1 && this._maxHeight === -1)
-            return;
-
-        // Check if the container is present in the stage. This avoids critical
-        // errors when unlocking the screen
-        if (!this._container.get_stage())
-            return;
-
-        const themeNode = this._dashContainer.get_theme_node();
-        const maxAllocation = new Clutter.ActorBox({
-            x1: 0,
-            y1: 0,
-            x2: this._isHorizontal ? this._maxWidth : 42 /* whatever */,
-            y2: this._isHorizontal ? 42 : this._maxHeight,
-        });
-        const maxContent = themeNode.get_content_box(maxAllocation);
-        let availSpace;
-        if (this._isHorizontal)
-            availSpace = maxContent.get_width();
-        else
-            availSpace = maxContent.get_height();
-
-        const spacing = themeNode.get_length('spacing');
-
-        const [{child: firstButton}] = iconChildren;
-        const {child: firstIcon} = firstButton?.icon ?? {child: null};
-
-        // if no icons there's nothing to adjust
-        if (!firstIcon)
-            return;
-
-        // Enforce valid spacings during the size request
-        firstIcon.ensure_style();
-        const [, , iconWidth, iconHeight] = firstIcon.get_preferred_size();
-        const [, , buttonWidth, buttonHeight] = firstButton.get_preferred_size();
-
-        if (this._isHorizontal) {
-            // Subtract icon padding and box spacing from the available width
-            availSpace -= iconChildren.length * (buttonWidth - iconWidth) +
-                           (iconChildren.length - 1) * spacing;
-
-            if (this._separator) {
-                const [, , separatorWidth] = this._separator.get_preferred_size();
-                availSpace -= separatorWidth + spacing;
+    _measureTile(item, size, scaleFactor) {
+        const button = item.child;
+        const icon = button._delegate.icon;
+        icon.ensure_style();
+        const texture = icon.icon;
+        const delta = (size - icon.iconSize) * scaleFactor;
+        let buttonLength;
+        if (delta && texture) {
+            // Give the existing texture the candidate's natural dimensions
+            // without rebuilding it. Its button and icon container resolve
+            // theme minimums, padding and borders in both orientations.
+            texture.ensure_style?.();
+            const [, , w, h] = texture.get_preferred_size();
+            const width = texture.natural_width_set
+                ? w - texture.margin_left - texture.margin_right : -1;
+            const height = texture.natural_height_set
+                ? h - texture.margin_top - texture.margin_bottom : -1;
+            texture.set_size(Math.max(0, w - texture.margin_left - texture.margin_right + delta),
+                Math.max(0, h - texture.margin_top - texture.margin_bottom + delta));
+            try {
+                buttonLength = this._measureAxis(button);
+            } finally {
+                texture.set_size(width, height);
             }
         } else {
-            // Subtract icon padding and box spacing from the available height
-            availSpace -= iconChildren.length * (buttonHeight - iconHeight) +
-                           (iconChildren.length - 1) * spacing;
+            buttonLength = this._measureAxis(button);
+        }
 
-            if (this._separator) {
-                const [, , , separatorHeight] = this._separator.get_preferred_size();
-                availSpace -= separatorHeight + spacing;
+        // DashItemContainer wraps St.Widget's request and normally scales it
+        // for animation. Fit the settled tile with both theme adjustments.
+        return this._withTheme(item, this._withTheme(item, buttonLength)) +
+            this._axisMargins(item);
+    }
+
+    _withFitEdges(container, orderedChildren, measure) {
+        // St's positional selectors use visible siblings. Evaluate those
+        // styles against the candidate without hiding live launcher actors.
+        const previous = [];
+        for (const [name, edge] of [['first-child', orderedChildren.at(0)],
+            ['last-child', orderedChildren.at(-1)]]) {
+            for (const child of container.get_children()) {
+                if (!(child instanceof St.Widget))
+                    continue;
+                const active = child.has_style_pseudo_class(name);
+                if (active === (child === edge))
+                    continue;
+                previous.push([child, name, active]);
+                if (active)
+                    child.remove_style_pseudo_class(name);
+                else
+                    child.add_style_pseudo_class(name);
             }
         }
-
-        const maxIconSize = availSpace / iconChildren.length;
-        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
-        const iconSizes = this._availableIconSizes.map(s => s * scaleFactor);
-
-        let [newIconSize] = this._availableIconSizes;
-        for (let i = 0; i < iconSizes.length; i++) {
-            if (iconSizes[i] <= maxIconSize)
-                newIconSize = this._availableIconSizes[i];
+        try {
+            return measure();
+        } finally {
+            for (const [child, name, active] of previous) {
+                if (active)
+                    child.add_style_pseudo_class(name);
+                else
+                    child.remove_style_pseudo_class(name);
+            }
         }
+    }
 
-        if (newIconSize === this.iconSize)
-            return;
+    _planFit(apps, favoriteCount, items) {
+        const {settings} = Docking.DockManager;
+        const max = this._isHorizontal ? this._maxWidth : this._maxHeight;
+        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+        const includeShowApps = settings.showShowAppsButton && !Main.overview.isDummy;
+        const canHideSecondary = settings.adaptiveAppsOnlyWhenCrowded &&
+            (includeShowApps || apps.some(app => this._isSecondaryDockApp(app)));
+        this.updateShowAppsButton();
 
-        const oldIconSize = this.iconSize;
-        this.iconSize = newIconSize;
-        this.emit('icon-size-changed');
+        const hasSeparator = favoriteCount > 0 && favoriteCount < apps.length;
+        const separator = hasSeparator && (this._separator ?? this._newSeparator());
+        if (separator && !this._separator)
+            this._box.add_child(separator);
 
-        const scale = oldIconSize / newIconSize;
-        for (let i = 0; i < iconChildren.length; i++) {
-            const {icon} = iconChildren[i].child._delegate;
+        const showAppsAtEdge = this._showAppsIcon.get_parent() === this._dashContainer;
+        try {
+            return planDockFit({
+                sizes: this._availableIconSizes,
+                available: max < 0 ? Infinity : max,
+                canHideSecondary,
+                secondaryHidden: this._adaptiveAppsOnlyMode,
+                restoreMargin: 4 * scaleFactor,
+                measure: (size, appsOnly) => {
+                    const visibleApps = appsOnly
+                        ? apps.filter(app => !this._isSecondaryDockApp(app)) : apps;
+                    const row = visibleApps.map(app => items.get(app));
+                    if (separator && favoriteCount < visibleApps.length)
+                        row.splice(favoriteCount, 0, separator);
 
-            // Set the new size immediately, to keep the icons' sizes
-            // in sync with this.iconSize
-            icon.setIconSize(this.iconSize);
+                    const scrollChildren = [this._box];
+                    const dashChildren = [this._scrollView];
+                    const showApps = includeShowApps && !appsOnly;
+                    if (showApps) {
+                        const children = showAppsAtEdge ? dashChildren : scrollChildren;
+                        if (settings.showAppsAtTop)
+                            children.unshift(this._showAppsIcon);
+                        else
+                            children.push(this._showAppsIcon);
+                    }
+                    return this._withFitEdges(this._dashContainer, dashChildren, () =>
+                        this._withFitEdges(this._boxContainer, scrollChildren, () =>
+                            this._withFitEdges(this._box, row, () => {
+                                const lengths = row.map(item => item === separator
+                                    ? this._measureAxis(item) : this._measureTile(item, size, scaleFactor));
+                                const rowLength = this._measureBox(this._box, lengths);
+                                const scrollChildrenLengths = scrollChildren.map(item => item === this._box
+                                    ? rowLength : this._measureTile(item, size, scaleFactor));
+                                this._scrollView.ensure_style();
+                                const scrollLength = this._withTheme(this._scrollView,
+                                    this._measureBox(this._boxContainer, scrollChildrenLengths)) +
+                                    this._axisMargins(this._scrollView);
+                                const dashLengths = dashChildren.map(item => item === this._scrollView
+                                    ? scrollLength : this._measureTile(item, size, scaleFactor));
+                                return this._withTheme(this, this._measureBox(this._dashContainer, dashLengths)) +
+                                    this._axisMargins(this);
+                            })));
+                },
+            });
+        } finally {
+            if (separator && !this._separator)
+                separator.destroy();
+        }
+    }
 
-            // Don't animate the icon size change when the overview
-            // is transitioning, not visible or when initially filling
-            // the dash
-            if (!Main.overview.visible || Main.overview.animationInProgress ||
-                !this._shownInitially)
+    _applyIconSize(size) {
+        const changed = this.iconSize !== size;
+        this.iconSize = size;
+        const items = this._box.get_children().filter(actor => actor.child?.icon && !actor.animatingOut);
+        for (const item of [...items, this._showAppsIcon]) {
+            const icon = item.child._delegate.icon;
+            if (icon.iconSize === size)
                 continue;
 
-            const [targetWidth, targetHeight] = icon.icon.get_size();
+            const scale = icon.iconSize / size;
+            icon.setIconSize(size);
 
-            // Scale the icon's texture to the previous size and
-            // tween to the new size
-            icon.icon.set_size(icon.icon.width * scale,
-                icon.icon.height * scale);
-
-            icon.icon.ease({
-                width: targetWidth,
-                height: targetHeight,
-                duration: DASH_ANIMATION_TIME,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            // Animate the texture only. The tile must request its final
+            // dimensions immediately, so resizing doesn't cause overflow.
+            if (Main.overview.visible && !Main.overview.animationInProgress && this._shownInitially) {
+                const texture = icon.icon;
+                texture.set_pivot_point(0.5, 0.5);
+                texture.set_scale(scale, scale);
+                texture.ease({
+                    scale_x: 1,
+                    scale_y: 1,
+                    duration: DASH_ANIMATION_TIME,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            }
         }
 
         if (this._separator) {
-            const animateProperties = this._isHorizontal
-                ? {height: this.iconSize} : {width: this.iconSize};
-
-            this._separator.ease({
-                ...animateProperties,
-                duration: DASH_ANIMATION_TIME,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+            if (this._isHorizontal)
+                this._separator.height = size * scaleFactor;
+            else
+                this._separator.width = size * scaleFactor;
         }
+
+        if (changed)
+            this.emit('icon-size-changed');
     }
 
     vfunc_map() {
@@ -1239,11 +1183,8 @@ export const DockDash = GObject.registerClass({
                 AppIcons.getInterestingWindows(app.get_windows(), monitorIndex).length);
         }
 
-        const children = this._box.get_children().filter(actor => {
-            return actor.child &&
-                   actor.child._delegate &&
-                   actor.child._delegate.app;
-        });
+        const children = this._box.get_children().filter(actor =>
+            actor.child?._delegate?.app && !actor.animatingOut);
         // Apps currently in the dash
         let oldApps = children.map(actor => actor.child._delegate.app);
         // Apps supposed to be in the dash
@@ -1326,20 +1267,51 @@ export const DockDash = GObject.registerClass({
             oldApps = oldApps.filter(app => !app.isTrash);
         }
 
-        // Adaptive 3 crowding policy: make the decision from the complete
-        // user-requested layout, then remove all secondary app-like entries as
-        // a single class. Because the decision is based on the *full* layout
-        // even while secondary items are hidden, removing them cannot make the
-        // feature immediately switch itself back off.
-        this._adaptiveAppsOnlyMode = this._shouldUseAdaptiveAppsOnlyMode(
-            newApps, staticFavoriteCount);
+        // Missing tiles get their real theme ancestry during measurement.
+        // Reuse tiles selected for the dock; candidates suppressed by the
+        // policy are disposed before rendering.
+        const tiles = new Map(children.filter(item => !item.animatingOut)
+            .map(item => [item.child._delegate.app, item]));
+        const staged = new Map();
+        const previousFit = this._fit;
+        try {
+            for (const app of newApps) {
+                if (!tiles.has(app)) {
+                    const item = this._createAppItem(app);
+                    staged.set(app, item);
+                    tiles.set(app, item);
+                    this._box.add_child(item);
+                }
+            }
+            this._fit = this._planFit(newApps, staticFavoriteCount, tiles);
+        } catch (error) {
+            for (const item of staged.values())
+                item.destroy();
+            staged.clear();
+            throw error;
+        } finally {
+            for (const item of staged.values())
+                this._box.remove_child(item);
+        }
+
+        this._adaptiveAppsOnlyMode = this._fit.appsOnly;
+        this._showAppsIcon.visible = !Main.overview.isDummy && settings.showShowAppsButton &&
+            !this._adaptiveAppsOnlyMode;
         if (this._adaptiveAppsOnlyMode) {
             for (let i = newApps.length - 1; i >= 0; i--) {
                 if (this._isSecondaryDockApp(newApps[i]))
                     newApps.splice(i, 1);
             }
         }
-        this._syncShowAppsButtonForCrowding();
+
+        const createItem = app => {
+            const item = staged.get(app);
+            if (item) {
+                staged.delete(app);
+                return item;
+            }
+            return this._createAppItem(app);
+        };
 
         // Temporary remove the separator so that we don't compute to position icons
         const oldSeparatorPos = this._box.get_children().indexOf(this._separator);
@@ -1390,7 +1362,7 @@ export const DockDash = GObject.registerClass({
             if (newApp && !oldApps.includes(newApp)) {
                 addedItems.push({
                     app: newApp,
-                    item: this._createAppItem(newApp),
+                    item: createItem(newApp),
                     pos: newIndex,
                 });
                 newIndex++;
@@ -1407,7 +1379,7 @@ export const DockDash = GObject.registerClass({
             }, false);
 
             if (insertHere || alreadyRemoved) {
-                const newItem = this._createAppItem(newApp);
+                const newItem = createItem(newApp);
                 addedItems.push({
                     app: newApp,
                     item: newItem,
@@ -1420,54 +1392,55 @@ export const DockDash = GObject.registerClass({
             }
         }
 
+        for (const item of staged.values())
+            item.destroy();
+
         for (let i = 0; i < addedItems.length; i++) {
             this._box.insert_child_at_index(addedItems[i].item,
                 addedItems[i].pos);
         }
 
+        const removedStillShown = new Set();
+        const changesConsumeSpace = addedItems.length > 0 ||
+            previousFit?.size !== this._fit.size || previousFit?.appsOnly !== this._fit.appsOnly;
         for (let i = 0; i < removedActors.length; i++) {
             const item = removedActors[i];
 
             // Don't animate item removal when the overview is transitioning
             // or hidden
-            if (!Main.overview.animationInProgress)
-                item.animateOutAndDestroy();
-            else
+            if (!this._fit.scroll && changesConsumeSpace) {
                 item.destroy();
+            } else if (!Main.overview.animationInProgress) {
+                item.connect('destroy', () => this._queueRedisplay());
+                item.animateOutAndDestroy();
+                removedStillShown.add(item);
+            } else {
+                item.destroy();
+            }
         }
 
         // Update separator. In adaptive mode, running favorites live in the
         // dynamic section, so only truly static favorite launchers count here.
         const nFavorites = staticFavoriteCount;
-        const nIcons = children.length + addedItems.length - removedActors.length;
+        const nIcons = newApps.length;
         if (nFavorites > 0 && nFavorites < nIcons) {
-            if (!this._separator) {
-                this._separator = new St.Widget({
-                    style_class: 'dash-separator',
-                    x_align: this._isHorizontal
-                        ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER,
-                    y_align: this._isHorizontal
-                        ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL,
-                    width: this._isHorizontal ? -1 : this.iconSize,
-                    height: this._isHorizontal ? this.iconSize : -1,
-                    reactive: true,
-                    track_hover: true,
-                });
-                this._separator.connect('notify::hover', a => this._ensureItemVisibility(a));
-            }
+            this._separator ??= this._newSeparator();
             let pos = nFavorites + this._animatingPlaceholdersCount;
             if (this._dragPlaceholder)
                 pos++;
             const removedFavorites = removedActors.filter(a =>
                 children.indexOf(a) < oldSeparatorPos);
-            pos += removedFavorites.length;
-            this._box.insert_child_at_index(this._separator, pos);
+            pos += removedFavorites.filter(actor => removedStillShown.has(actor)).length;
+            if (this._separator.get_parent())
+                this._box.set_child_at_index(this._separator, pos);
+            else
+                this._box.insert_child_at_index(this._separator, pos);
         } else if (this._separator) {
             this._separator.destroy();
             this._separator = null;
         }
 
-        this._adjustIconSize();
+        this._applyIconSize(this._fit.size);
 
         // Skip animations on first run when adding the initial set
         // of items, to avoid all items zooming in at once
@@ -1598,9 +1571,6 @@ export const DockDash = GObject.registerClass({
     }
 
     updateShowAppsButton() {
-        if (this._showAppsIcon.get_parent() && !this._showAppsIcon.visible)
-            return;
-
         const {settings} = Docking.DockManager;
         const notifiedProperties = [];
         const showAppsContainer = settings.showAppsAlwaysInTheEdge || !settings.dockExtended
