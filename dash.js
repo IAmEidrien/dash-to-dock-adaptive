@@ -1,5 +1,5 @@
 // -*- mode: js; js-indent-level: 4; indent-tabs-mode: nil -*-
-import {planDockFit} from './dockFit.js';
+import {launcherExtraLength, planDockFit} from './dockFit.js';
 import {visibleApp} from './launcherVisibility.js';
 import {DockActivityMode} from './activityIndicator.js';
 
@@ -320,6 +320,10 @@ export const DockDash = GObject.registerClass({
         ], [
             Docking.DockManager.settings,
             'changed::adaptive-apps-only-when-crowded',
+            this._queueRedisplay.bind(this),
+        ], [
+            Docking.DockManager.settings,
+            'changed::preferred-launcher-width',
             this._queueRedisplay.bind(this),
         ], [
             Docking.DockManager.settings,
@@ -975,16 +979,26 @@ export const DockDash = GObject.registerClass({
         return this._withTheme(actor, inner) + this._axisMargins(actor);
     }
 
-    _measureTile(item, size, scaleFactor) {
-        const {child: button} = item;
-        item.ensure_style();
-        const buttonLength = this._withFitEdges(item, [button],
-            () => this._measureButton(button, size, scaleFactor));
+    _measureTile(item, buttonLength) {
 
         // DashItemContainer wraps St.Widget's request and normally scales it
         // for animation. Fit the settled tile with both theme adjustments.
         return this._withTheme(item, this._withTheme(item, buttonLength)) +
             this._axisMargins(item);
+    }
+
+    _measureLauncherButton(button, size, scaleFactor) {
+        const item = button.get_parent();
+        const extent = button._launcherExtent;
+        if (extent !== undefined)
+            this._setLauncherExtent(button, -1);
+        try {
+            item.ensure_style();
+            return this._withFitEdges(item, [button], () => this._measureButton(button, size, scaleFactor));
+        } finally {
+            if (extent !== undefined)
+                this._setLauncherExtent(button, extent);
+        }
     }
 
     _measureButton(button, size, scaleFactor) {
@@ -1072,7 +1086,8 @@ export const DockDash = GObject.registerClass({
                 canHideSecondary,
                 secondaryHidden: this._adaptiveAppsOnlyMode,
                 restoreMargin: 4 * scaleFactor,
-                measure: (size, appsOnly) => {
+                preferredWidth: settings.preferredLauncherWidth,
+                measure: (size, appsOnly, width) => {
                     const visibleApps = appsOnly
                         ? apps.filter(app => !this._isSecondaryDockApp(app)) : apps;
                     const row = visibleApps.map(app => items.get(app));
@@ -1092,17 +1107,25 @@ export const DockDash = GObject.registerClass({
                     return this._withFitEdges(this._dashContainer, dashChildren, () =>
                         this._withFitEdges(this._boxContainer, scrollChildren, () =>
                             this._withFitEdges(this._box, row, () => {
-                                const lengths = row.map(item => item === separator
-                                    ? this._measureAxis(item) : this._measureTile(item, size, scaleFactor));
+                                const lengths = row.map(item => {
+                                    if (item === separator)
+                                        return this._measureAxis(item);
+                                    const base = this._measureLauncherButton(item.child, size, scaleFactor);
+                                    const extra = this._isSecondaryDockApp(item.child._delegate.app)
+                                        ? 0 : launcherExtraLength(base, width);
+                                    return this._measureTile(item, base + extra);
+                                });
                                 const rowLength = this._measureBox(this._box, lengths);
-                                const scrollChildrenLengths = scrollChildren.map(item => item === this._box
-                                    ? rowLength : this._measureTile(item, size, scaleFactor));
+                                const showAppsLength = showApps ? this._measureTile(this._showAppsIcon,
+                                    this._measureLauncherButton(this.showAppsButton, size, scaleFactor)) : 0;
+                                const scrollChildrenLengths = scrollChildren.map(item =>
+                                    item === this._box ? rowLength : showAppsLength);
                                 this._scrollView.ensure_style();
                                 const scrollLength = this._withTheme(this._scrollView,
                                     this._measureBox(this._boxContainer, scrollChildrenLengths)) +
                                     this._axisMargins(this._scrollView);
-                                const dashLengths = dashChildren.map(item => item === this._scrollView
-                                    ? scrollLength : this._measureTile(item, size, scaleFactor));
+                                const dashLengths = dashChildren.map(item =>
+                                    item === this._scrollView ? scrollLength : showAppsLength);
                                 const dashLength = this._measureBox(this._dashContainer, dashLengths);
                                 const length = this._withTheme(this, dashLength) + this._axisMargins(this);
                                 this._fitDetails.push({
@@ -1119,6 +1142,42 @@ export const DockDash = GObject.registerClass({
         } finally {
             if (separator && !this._separator)
                 separator.destroy();
+        }
+    }
+
+    _setLauncherExtent(button, extent) {
+        if (this._isHorizontal)
+            button.set_width(extent);
+        else
+            button.set_height(extent);
+    }
+
+    _applyLauncherWidth(width) {
+        const {scaleFactor} = St.ThemeContext.get_for_stage(global.stage);
+        for (const button of this.getAppIcons()) {
+            if (this._isSecondaryDockApp(button.app))
+                continue;
+
+            if (width === 100 && button._launcherExtent === undefined)
+                continue;
+
+            const {icon} = button;
+            if (width === 100) {
+                this._setLauncherExtent(button, -1);
+                delete button._launcherExtent;
+            } else {
+                const base = this._measureLauncherButton(button, this.iconSize, scaleFactor);
+                const stretch = launcherExtraLength(base, width);
+                button._launcherExtent = base + stretch - this._axisMargins(button);
+                this._setLauncherExtent(button, button._launcherExtent);
+            }
+
+            // BaseIcon's content is a vertical box. Its icon bin already
+            // centers horizontally; allow it to center on the longer y-axis.
+            if (!this._isHorizontal) {
+                icon._iconBin.y_expand = width > 100;
+                icon._iconBin.y_align = width > 100 ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
+            }
         }
     }
 
@@ -1420,7 +1479,8 @@ export const DockDash = GObject.registerClass({
 
         const removedStillShown = new Set();
         const changesConsumeSpace = addedItems.length > 0 ||
-            previousFit?.size !== this._fit.size || previousFit?.appsOnly !== this._fit.appsOnly;
+            previousFit?.size !== this._fit.size || previousFit?.appsOnly !== this._fit.appsOnly ||
+            previousFit?.width !== this._fit.width;
         for (let i = 0; i < removedActors.length; i++) {
             const item = removedActors[i];
 
@@ -1459,6 +1519,7 @@ export const DockDash = GObject.registerClass({
         }
 
         this._applyIconSize(this._fit.size);
+        this._applyLauncherWidth(this._fit.width);
 
         // Skip animations on first run when adding the initial set
         // of items, to avoid all items zooming in at once

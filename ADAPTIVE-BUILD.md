@@ -138,3 +138,7 @@ The within-workspace app comparator matches the supplied adaptive Dash-to-Panel 
 The primarily user-tested setup is GNOME 46 on Wayland. Broader version support
 in metadata follows upstream and does not imply that all adaptive behavior has
 been verified across those releases. This public fork is experimental.
+
+## Preferred launcher width
+
+The integer setting stores 100–300% of the themed application button’s normal primary-axis length in steps of 5%. Width is reduced at the preferred icon size before secondary visibility or the icon size ladder changes. Width returns once the full dock fits at the preferred icon size. Show Applications, Trash and mount buttons keep their ordinary dimensions. The launcher button and visual tile grow on the dock axis while the icon texture keeps its original dimensions.

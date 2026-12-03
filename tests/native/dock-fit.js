@@ -99,12 +99,6 @@ export default class Probe extends Extension {
                     label, available, ...dash._fit, natural: primary(dash._dashContainer),
                     range, showApps: dash._showAppsIcon.visible, separator: Boolean(dash._separator),
                     estimates: dash._fitDetails,
-                    components: [dash, dash._dashContainer, dash._scrollView, dash._boxContainer, dash._box,
-                        ...dash._box.get_children(), dash._showAppsIcon].map(actor => [
-                        actor.name ?? actor.style_class, primary(actor), dash._withTheme(actor, 0),
-                        dash._axisMargins(actor), actor.layout_manager?.spacing ?? null,
-                        actor.child?._delegate?.icon ? dash._measureTile(actor, dash._fit.size, scale) : null,
-                    ]),
                 });
                 this._check(Math.abs(primary(dash._dashContainer) - dash._fit.length) < 2,
                     `${label} rendered natural length matches the planner`);
@@ -152,6 +146,41 @@ export default class Probe extends Extension {
             await this._until('roster changes settle', () => dash.getAppIcons().length === 2 && !dash._fit.scroll);
             await wait(350);
             snapshot('fewer launchers', Math.ceil(primaryLength) + 1);
+
+            await fit('ordinary launcher width', 780);
+            this._check(dash._fit.width === 100, 'default width preserves the ordinary layout');
+            const normal = dash._fit.length;
+            const button = dash.getAppIcons()[0];
+            const axis = horizontal ? 0 : 1;
+            const ordinaryButton = button.get_transformed_size()[axis];
+            const ordinaryShowApps = dash.showAppsButton.get_transformed_size()[axis];
+            const ordinaryIcon = button.icon.icon.get_transformed_size();
+            settings.set_int('preferred-launcher-width', 200);
+            await this._until('width setting applies to the live dock', () => dash._fit.width === 200);
+            await wait(250);
+            snapshot('preferred launcher width', 780);
+            const buttonSpan = button.get_transformed_size()[axis];
+            const icon = button.icon.icon;
+            const centered = Math.abs(button.get_transformed_position()[axis] + buttonSpan / 2 -
+                icon.get_transformed_position()[axis] - icon.get_transformed_size()[axis] / 2);
+            this._check(Math.abs(buttonSpan - 2 * ordinaryButton) <= 2 * scale &&
+                icon.get_transformed_size().every((size, index) => Math.abs(size - ordinaryIcon[index]) < 1),
+                'the hitbox expands without changing the icon texture');
+            const visualSpan = button.icon.get_transformed_size()[axis];
+            this._check(centered <= 2 * scale && Math.abs(visualSpan - buttonSpan) < 20 * scale,
+                'the visual tile expands around a centered icon');
+            this._check(Math.abs(dash.showAppsButton.get_transformed_size()[axis] - ordinaryShowApps) < 1,
+                'Show Applications keeps its original width');
+            const stretched = dash._fit.length;
+            await fit('partial launcher width', Math.floor((normal + stretched) / 2));
+            this._check(dash._fit.width > 100 && dash._fit.width < 200 && dash._fit.size === 38 &&
+                !dash._fit.appsOnly && !dash._fit.scroll, 'space is recovered before size or visibility changes');
+            settings.set_boolean('adaptive-apps-only-when-crowded', true);
+            await fit('width sacrificed before suppressing items', Math.ceil(normal) - 2);
+            this._check(dash._fit.width === 100 && dash._fit.appsOnly && dash._fit.size === 38,
+                'secondary items are hidden only after all extra width is lost');
+            await fit('launcher width restored', 780);
+            this._check(dash._fit.width === 200 && !dash._fit.appsOnly, 'full layout restores before extra width');
         } finally {
             client.force_exit();
         }
