@@ -50,6 +50,15 @@ app.connect('activate', () => {
                     w => w.get_buildable_id?.() === id
                 );
         const settings = prefs.getSettings('org.gnome.shell.extensions.dash-to-dock');
+        const width = byId('preferred_launcher_width_scale');
+        check(width.adjustment.lower === 100 && width.adjustment.upper === 300 &&
+            width.adjustment.step_increment === 5 && width.get_value() === 100,
+        'launcher width range, increment and default');
+        width.set_value(243);
+        check(width.get_value() === 245 && settings.get_int('preferred-launcher-width') === 245,
+            'pointer changes snap to five percentage points and save');
+        settings.set_int('preferred-launcher-width', 145);
+        check(width.get_value() === 145, 'external changes update the live control');
         const combo = byId('running_indicators_combo');
         check(
             combo.get_model().get_value(combo.get_model().get_iter_first()[1], 0) ===
