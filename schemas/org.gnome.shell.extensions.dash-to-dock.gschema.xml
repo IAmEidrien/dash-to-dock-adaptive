@@ -203,6 +203,12 @@
       <summary>Preview size scale</summary>
       <description>Set the allowed maximum dash preview size scale. Allowed range: 0,00..1,00.</description>
     </key>
+    <key type="i" name="preferred-launcher-width">
+      <default>100</default>
+      <range min="100" max="300"/>
+      <summary>Preferred launcher width</summary>
+      <description>Application launcher extent along the dock axis, as a percentage of the normal extent.</description>
+    </key>
     <key type="b" name="icon-size-fixed">
       <default>false</default>
       <summary>Fixed icon size</summary>
