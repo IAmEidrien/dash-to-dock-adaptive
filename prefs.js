@@ -631,6 +631,19 @@ const DockSettings = GObject.registerClass({
             iconSizeScale.set_inverted(true);
         }
 
+        const launcherWidth = this._builder.get_object('preferred_launcher_width_scale');
+        const widthKey = 'preferred-launcher-width';
+        const widthAdjustment = launcherWidth.adjustment;
+        launcherWidth.set_format_value_func((_, width) => `${5 * Math.round(width / 5)}%`);
+        this._settings.bind(widthKey, widthAdjustment, 'value', Gio.SettingsBindFlags.GET);
+        widthAdjustment.connect('value-changed', adjustment => {
+            const width = 5 * Math.round(adjustment.value / 5);
+            if (adjustment.value !== width)
+                adjustment.value = width;
+            if (width !== this._settings.get_int(widthKey))
+                this._settings.set_int(widthKey, width);
+        });
+
         this._settings.bind('icon-size-fixed',
             this._builder.get_object('icon_size_fixed_checkbutton'),
             'active',
