@@ -1,0 +1,64 @@
+name: Dock fitting validation
+on:
+  push:
+    branches: [validation/dock-fitting]
+permissions:
+  contents: read
+concurrency:
+  group: dock-fitting-validation-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: sudo apt-get update && sudo apt-get install -y python3 make libglib2.0-bin zip sassc gettext gjs gir1.2-gtk-4.0 gir1.2-adw-1 xvfb dbus-x11
+      - run: npm install --global eslint@9
+      - run: python3 .github/scripts/validate.py
+  fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        position: [2, 3]
+        scale: [1, 2]
+        theme: [default]
+        include:
+          - position: 2
+            scale: 2
+            theme: variant
+          - position: 3
+            scale: 2
+            theme: variant
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-shell gnome-session-bin gjs gir1.2-gtk-4.0 gir1.2-adw-1 libglib2.0-bin xvfb xauth dbus-x11 dconf-gsettings-backend libgl1-mesa-dri
+      - name: Probe actual layout
+        env:
+          DOCK_SIDE: ${{ matrix.position }}
+          DOCK_SCALE: ${{ matrix.scale }}
+          DOCK_THEME: ${{ matrix.theme }}
+        run: |
+          options=()
+          if [[ "$DOCK_THEME" == variant ]]; then
+            cat > /tmp/d2d-fit-theme.css <<'CSS'
+          #dashtodockContainer #dash #dashtodockDashContainer { spacing: 3px; }
+          #dashtodockContainer #dash .dash-separator { margin: 1px 5px; }
+          #dashtodockContainer #dash .overview-tile { border: 1px solid #888; }
+          CSS
+            options+=(--theme /tmp/d2d-fit-theme.css)
+          fi
+          python3 tests/native/dock-lifecycle-run.py --fit --position "$DOCK_SIDE" --scale "$DOCK_SCALE" --output /tmp/d2dfit "${options[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dock-${{ matrix.position }}-scale-${{ matrix.scale }}-${{ matrix.theme || 'default' }}
+          path: /tmp/d2dfit/*.json
