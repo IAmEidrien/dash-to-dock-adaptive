@@ -139,6 +139,40 @@ checkout without deleting that history or changing personal settings.
   the preferred side when the adjoining display disconnects. This option does
   not alter upstream multi-monitor dock mode.
 
+## Minimized launcher integration
+
+Launcher reconciliation uses the same interesting-window filter as dock
+activation. A running or pinned launcher is omitted when that filter returns
+at least one window and every returned window is minimized and present in the
+Tasks in Panel Adaptive activation-target snapshot. Grouped buttons cover
+their representative window. The subscription follows the peer's lifecycle,
+and window changes queue the dock's normal redraw. A missing snapshot leaves
+ordinary launcher visibility in effect.
+
+Run the isolated launcher probe with D2D-A alone, then with the companion
+extensions installed in the disposable session:
+
+```sh
+python3 tests/native/dock-lifecycle-run.py --launcher-visibility --output /tmp/dock-alone
+python3 tests/native/dock-lifecycle-run.py --launcher-visibility --multi-monitor \
+  --extra-extension /path/to/tasks-in-panel-adaptive \
+  --extra-extension /path/to/Desktop-Cube-Adaptive \
+  --extra-extension /path/to/Window-Wheel-Bridge \
+  --extra-extension /path/to/built/Fly-Pie --output /tmp/dock-with-tasks
+```
+
+The probe exercises pinned and running launchers, complete and partial task
+coverage, workspace and monitor isolation, menu access in Overview, and
+extension enable and disable. With Bridge and Fly-Pie installed, it also
+checks the window captured by the replacement menu on the desktop and in
+Overview.
+
+Standalone and combined probes ran on GNOME Shell 46.0 and 50.1 using
+disposable Wayland sessions. The combined sessions used two virtual monitors,
+with Fly-Pie 28 on 46.0 and Fly-Pie 33 on 50.1. The GNOME 46 headless fixture
+reported Shell BoxPointer disposal warnings in some runs; the menu and launcher
+assertions completed.
+
 ## Scope
 
 The fork retains the UUID `dash-to-dock-adaptive@eidrien.local` while retaining the upstream Dash-to-Dock settings schema so the user's tuned dock preferences remain compatible. Do not enable another Dash-to-Dock/Ubuntu Dock copy at the same time.

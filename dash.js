@@ -1,6 +1,6 @@
 // -*- mode: js; js-indent-level: 4; indent-tabs-mode: nil -*-
 import {launcherExtraLength, planDockFit} from './dockFit.js';
-import {visibleApp} from './launcherVisibility.js';
+import {minimizedWindowsRepresented, visibleApp} from './launcherVisibility.js';
 import {DockActivityMode} from './activityIndicator.js';
 
 import {
@@ -1244,7 +1244,12 @@ export const DockDash = GObject.registerClass({
             }
         }
 
-        running = running.filter(app => visibleApp(app, settings));
+        const {displayedTaskWindows} = dockManager.extension;
+        const visibleLauncher = app => visibleApp(app, settings) &&
+            (!displayedTaskWindows.size || !minimizedWindowsRepresented(
+                AppIcons.getInterestingWindows(app.get_windows(), this._monitorIndex),
+                displayedTaskWindows));
+        running = running.filter(visibleLauncher);
         if (settings.hideFloatingWindows || settings.hideTransientWindows ||
             settings.isolateWorkspaces ||
             settings.isolateMonitors) {
@@ -1263,7 +1268,7 @@ export const DockDash = GObject.registerClass({
         const newApps = [];
 
         const {showFavorites, showRunning, adaptiveAppOrder} = settings;
-        const favoriteApps = Object.values(favorites).filter(app => visibleApp(app, settings) &&
+        const favoriteApps = Object.values(favorites).filter(app => visibleLauncher(app) &&
             (!(settings.hideFloatingWindows || settings.hideTransientWindows) ||
                 !app.get_windows().length ||
                 AppIcons.getInterestingWindows(app.get_windows(), this._monitorIndex).length));
