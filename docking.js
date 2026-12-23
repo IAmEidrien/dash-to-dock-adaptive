@@ -1552,13 +1552,17 @@ const DockedDash = GObject.registerClass({
                         Main.wm._workspaceSwitcherPopup =
                             global.workspace_manager.workspace_grid.getWorkspaceSwitcherPopup();
                     } else {
-                        Main.wm._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
-                        this._workspaceSwitcherPopup = Main.wm._workspaceSwitcherPopup;
+                        const popup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
+                        Main.wm._workspaceSwitcherPopup = popup;
+                        this._workspaceSwitcherPopup = popup;
 
-                        this._signalsHandler.add(Main.wm._workspaceSwitcherPopup, 'destroy', actor => {
-                            delete this._workspaceSwitcherPopup;
+                        // Keep cleanup connected when the dock destroys its popup on teardown.
+                        popup.connect('destroy', actor => {
+                            if (this._workspaceSwitcherPopup === actor)
+                                delete this._workspaceSwitcherPopup;
+                            // Shell and other switcher callers use null for an empty slot.
                             if (Main.wm._workspaceSwitcherPopup === actor)
-                                delete Main.wm._workspaceSwitcherPopup;
+                                Main.wm._workspaceSwitcherPopup = null;
                         });
                     }
                 }

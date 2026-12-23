@@ -139,6 +139,32 @@ checkout without deleting that history or changing personal settings.
   the preferred side when the adjoining display disconnects. This option does
   not alter upstream multi-monitor dock mode.
 
+## Workspace switcher regression checks
+
+Use a GNOME 46 or 50 Wayland session with V-Shell, Custom Hot Corners Extended
+(CHC-E), and Adaptive Workspace Order with its enhanced switcher enabled. Use
+dynamic workspaces and put windows on several workspaces. Test unmodified Dash
+to Dock v110 and the Adaptive build in separate runs with the same workspace
+scroll action. Enable one dock at a time.
+
+1. Invoke the switcher through CHC-E and let it dismiss. Scroll over the dock
+   to switch workspaces, let the popup dismiss, and invoke CHC-E again. In the
+   reported v110 sequence, this second CHC-E invocation raises a TypeError.
+   Invoke a native workspace shortcut, let its popup dismiss, and retry CHC-E
+   to check keyboard recovery. Scroll and dismiss again to check recurrence.
+   With the fix, CHC-E should work immediately after dock dismissal.
+2. Alternate dock scroll, hotcorner and native shortcuts both while the popup
+   is visible and after it dismisses. Check that the enhanced switcher shows
+   the selected workspace and that rapid scroll follows the configured delay.
+3. Disable and re-enable the dock with a dock-created popup still visible.
+   Repeat with a native-created popup while the dock is enabled. Check that
+   the dock's popup closes on disable, that the native popup dismisses normally,
+   and that each caller can recreate a popup. Repeat with the popup already
+   dismissed and check the Shell journal for exceptions.
+4. After a native popup dismisses, remove the final window from an inactive
+   workspace and check that GNOME removes that empty workspace and keeps the
+   trailing empty workspace.
+
 ## Minimized launcher integration
 
 Launcher reconciliation uses the same interesting-window filter as dock
