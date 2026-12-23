@@ -530,7 +530,12 @@ const DockedDash = GObject.registerClass({
         this._themeManager.destroy();
         this._intellihide.destroy();
         this.dash.destroy();
-        this._workspaceSwitcherPopup?.destroy();
+        const popup = this._workspaceSwitcherPopup;
+        if (popup) {
+            popup.destroy();
+            // Dock teardown can disconnect the popup signal before this runs.
+            this._clearWorkspaceSwitcherPopup(popup);
+        }
         delete this._staticBox;
 
         if (this._marginLater) {
@@ -557,6 +562,14 @@ const DockedDash = GObject.registerClass({
             GLib.source_remove(this._optionalScrollWorkspaceSwitchDeadTimeId);
             delete this._optionalScrollWorkspaceSwitchDeadTimeId;
         }
+    }
+
+    _clearWorkspaceSwitcherPopup(popup) {
+        if (this._workspaceSwitcherPopup === popup)
+            delete this._workspaceSwitcherPopup;
+        // Shell and other switcher callers use null for an empty slot.
+        if (Main.wm._workspaceSwitcherPopup === popup)
+            Main.wm._workspaceSwitcherPopup = null;
     }
 
     _prepareStartupAnimation() {
@@ -1556,14 +1569,8 @@ const DockedDash = GObject.registerClass({
                         Main.wm._workspaceSwitcherPopup = popup;
                         this._workspaceSwitcherPopup = popup;
 
-                        // Keep cleanup connected when the dock destroys its popup on teardown.
-                        popup.connect('destroy', actor => {
-                            if (this._workspaceSwitcherPopup === actor)
-                                delete this._workspaceSwitcherPopup;
-                            // Shell and other switcher callers use null for an empty slot.
-                            if (Main.wm._workspaceSwitcherPopup === actor)
-                                Main.wm._workspaceSwitcherPopup = null;
-                        });
+                        this._signalsHandler.add(popup, 'destroy',
+                            actor => this._clearWorkspaceSwitcherPopup(actor));
                     }
                 }
                 // Set the actor non reactive, so that it doesn't prevent the

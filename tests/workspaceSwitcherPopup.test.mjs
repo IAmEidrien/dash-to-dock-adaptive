@@ -63,7 +63,8 @@ function setup() {
     const settings = {scrollAction: 1, workspaceScrollDelay: 0};
     const pending = new Map();
     let timeoutId = 0;
-    const methods = vm.runInNewContext(`({${scrollMethod}, ${destroyMethod}})`, {
+    const Dock = vm.runInNewContext(`(class extends Actor {${scrollMethod}\n${destroyMethod}})`, {
+        Actor,
         Main: {wm, overview: {visible: false}},
         WorkspaceSwitcherPopup: {WorkspaceSwitcherPopup: Popup},
         global: {workspace_manager: {layout_columns: 2, layout_rows: 1,
@@ -86,7 +87,7 @@ function setup() {
     const enableDock = () => {
         const noop = () => {};
         const disposable = {destroy: noop};
-        const dock = Object.assign(new Actor(), methods, {
+        const dock = Object.assign(new Dock(), {
             _box: new Actor(),
             _fileDragFocus: disposable,
             _themeManager: disposable,
