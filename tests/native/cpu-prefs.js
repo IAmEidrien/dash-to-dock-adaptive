@@ -50,6 +50,46 @@ app.connect('activate', () => {
                     w => w.get_buildable_id?.() === id
                 );
         const settings = prefs.getSettings('org.gnome.shell.extensions.dash-to-dock');
+        const primaryClick = byId('click_action_combo');
+        check(primaryClick.get_active_text() === 'Switch, focus or overview' &&
+            settings.get_user_value('click-action') === null, 'Primary selector displays the new default');
+        settings.set_string('click-action', 'cycle-windows');
+        check(primaryClick.get_active() === 3, 'Saved primary action is displayed');
+        settings.set_string('click-action', 'quit');
+        check(primaryClick.get_active() === -1 && settings.get_string('click-action') === 'quit',
+            'Primary selector preserves saved Quit without offering it');
+        primaryClick.set_active(11);
+        check(settings.get_string('click-action') === 'focus-or-overview',
+            'Existing Focus or overview still maps to its saved value');
+        settings.reset('click-action');
+        check(primaryClick.get_active() === 12 && settings.get_user_value('click-action') === null,
+            'Reset restored the default without saving a new override');
+        primaryClick.set_active(0);
+        primaryClick.set_active(12);
+        check(settings.get_string('click-action') === 'switch-focus-or-overview',
+            'Selecting the new primary action saves the matching value');
+
+        byId('middle_click_options_button').emit('clicked');
+        await wait(100);
+        const modifiedActions = ['shift-click-action', 'middle-click-action', 'shift-middle-click-action'];
+        const modifiedCombo = key => byId(`${key.replaceAll('-', '_')}_combo`);
+        for (const key of modifiedActions) {
+            const action = modifiedCombo(key);
+            action.set_active(11);
+            check(action.get_active_text() === 'Quit' && settings.get_string(key) === 'quit',
+                `${key} retains Quit`);
+            action.set_active(13);
+            check(action.get_active_text() === 'Switch, focus or overview' &&
+                settings.get_string(key) === 'switch-focus-or-overview', `${key} can select the new action`);
+        }
+        const modifiedDialog = Gtk.Window.list_toplevels().find(w => w instanceof Gtk.Dialog);
+        modifiedDialog.response(1);
+        for (const key of modifiedActions) {
+            check(settings.get_value(key).equal(settings.get_default_value(key)),
+                `${key} resets to its previous default`);
+        }
+        modifiedDialog.response(Gtk.ResponseType.CLOSE);
+
         const width = byId('preferred_launcher_width_scale');
         check(width.adjustment.lower === 100 && width.adjustment.upper === 300 &&
             width.adjustment.step_increment === 5 && width.get_value() === 100,

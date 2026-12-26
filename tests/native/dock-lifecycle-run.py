@@ -13,6 +13,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--cpu', action='store_true')
 p.add_argument('--fit', action='store_true')
 p.add_argument('--launcher-visibility', action='store_true')
+p.add_argument('--click-actions', action='store_true')
 p.add_argument('--extra-extension', type=Path, action='append', default=[])
 p.add_argument('--multi-monitor', action='store_true')
 p.add_argument('--position', type=int, choices=range(4), default=2)
@@ -53,7 +54,7 @@ for source in a.extra_extension:
 probe = extensions / 'd2d-review@eidrien.local'
 probe.mkdir()
 (probe / 'metadata.json').write_text(json.dumps(dict(uuid=probe.name, name='D2D review probe', description='Isolated PR review', **{'shell-version': [major]})))
-probe_file = 'launcher-visibility.js' if a.launcher_visibility else 'dock-fit.js' if a.fit else 'cpu-activity.js' if a.cpu else 'dock-lifecycle.js'
+probe_file = 'click-actions.js' if a.click_actions else 'launcher-visibility.js' if a.launcher_visibility else 'dock-fit.js' if a.fit else 'cpu-activity.js' if a.cpu else 'dock-lifecycle.js'
 shutil.copy(Path(__file__).with_name(probe_file), probe / 'extension.js')
 shutil.copy(Path(__file__).with_name('cpu-client.js' if a.cpu else 'dock-client.js'), root / 'client.js')
 apps = root / 'data/applications'

@@ -64,6 +64,7 @@ const clickAction = Object.freeze({
     FOCUS_MINIMIZE_OR_APP_SPREAD: 10,
     QUIT: 11,
     FOCUS_OR_OVERVIEW: 12,
+    SWITCH_FOCUS_OR_OVERVIEW: 13,
 });
 
 const scrollAction = Object.freeze({
@@ -854,13 +855,30 @@ export const DockAbstractAppIcon = GObject.registerClass({
                 }
                 break;
 
+            case clickAction.SWITCH_FOCUS_OR_OVERVIEW: {
+                const [window] = windows;
+                if (!window) {
+                    this.launchNewWindow();
+                    break;
+                }
+
+                if (!Main.overview.visible) {
+                    // Mutter reports the active workspace for sticky windows.
+                    const workspace = window.get_workspace();
+                    if (workspace && workspace !== global.workspace_manager.get_active_workspace()) {
+                        // Let Mutter pick the destination's focus.
+                        workspace.activate(global.get_current_time());
+                        return;
+                    }
+                }
+            }
+            // falls through
             case clickAction.FOCUS_OR_OVERVIEW:
                 if (this.focused && !hasUrgentWindows && !Main.overview.visible) {
                     shouldHideOverview = false;
                     this._doubleClickGesture?.cancel();
                     Main.overview.toggle();
                 } else {
-                    // Focus the application (and its workspace) before showing overview.
                     Main.activateWindow(windows[0]);
                 }
                 break;
@@ -1752,7 +1770,7 @@ export function itemShowLabel() {
     /* eslint-disable no-invalid-this */
     // Check if the label is still present at all. When switching workspace, the
     // item might have been destroyed in between.
-    if (!this._labelText || !this.label.get_stage())
+    if (!this._labelText || !this.label?.get_stage())
         return;
 
     this.label.set_text(this._labelText);
