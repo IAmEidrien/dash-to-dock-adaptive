@@ -1244,11 +1244,14 @@ export const DockDash = GObject.registerClass({
             }
         }
 
-        const {displayedTaskWindows} = dockManager.extension;
+        const {displayedTaskWindows, tasksWorkspaceOnly} = dockManager.extension;
+        const taskWorkspace = tasksWorkspaceOnly
+            ? global.workspace_manager.get_active_workspace()
+            : null;
         const visibleLauncher = app => visibleApp(app, settings) &&
-            (!displayedTaskWindows.size || !minimizedWindowsRepresented(
+            (!displayedTaskWindows || !minimizedWindowsRepresented(
                 AppIcons.getInterestingWindows(app.get_windows(), this._monitorIndex),
-                displayedTaskWindows));
+                displayedTaskWindows, app.get_id() in favorites ? null : taskWorkspace));
         running = running.filter(visibleLauncher);
         if (settings.hideFloatingWindows || settings.hideTransientWindows ||
             settings.isolateWorkspaces ||

@@ -168,12 +168,16 @@ scroll action. Enable one dock at a time.
 ## Minimized launcher integration
 
 Launcher reconciliation uses the same interesting-window filter as dock
-activation. A running or pinned launcher is omitted when that filter returns
-at least one window and every returned window is minimized and present in the
-Tasks in Panel Adaptive activation-target snapshot. Grouped buttons cover
-their representative window. The subscription follows the peer's lifecycle,
-and window changes queue the dock's normal redraw. A missing snapshot leaves
-ordinary launcher visibility in effect.
+activation. Suppression requires at least one relevant window, and each must
+be minimized and present in the Tasks in Panel Adaptive activation-target
+snapshot. With TIP-A's **Filter tasks to only active workspaces** enabled,
+minimized windows on other workspaces satisfy the condition for unpinned
+launchers even when the snapshot is empty. Sticky windows belong to the
+active workspace and require a target. Grouped buttons cover their
+representative window, and focused-only buttons report no direct activation
+target. A missing snapshot leaves ordinary launcher visibility in effect.
+The dock watches the existing workspace preference independently of task
+membership and resubscribes when Shell rebases the extension order.
 
 Run the isolated launcher probe with D2D-A alone, then with the companion
 extensions installed in the disposable session:
@@ -182,22 +186,32 @@ extensions installed in the disposable session:
 python3 tests/native/dock-lifecycle-run.py --launcher-visibility --output /tmp/dock-alone
 python3 tests/native/dock-lifecycle-run.py --launcher-visibility --multi-monitor \
   --extra-extension /path/to/tasks-in-panel-adaptive \
+  --extra-extension /path/to/vertical-workspaces \
   --extra-extension /path/to/Desktop-Cube-Adaptive \
   --extra-extension /path/to/Window-Wheel-Bridge \
   --extra-extension /path/to/built/Fly-Pie --output /tmp/dock-with-tasks
 ```
 
-The probe exercises pinned and running launchers, complete and partial task
-coverage, workspace and monitor isolation, menu access in Overview, and
-extension enable and disable. With Bridge and Fly-Pie installed, it also
-checks the window captured by the replacement menu on the desktop and in
-Overview.
+The probe checks pinning, workspace switches and movement, minimization,
+sticky windows, empty snapshots, grouped and focused-only tasks, monitor
+filtering, dock isolation and extension-order rebasing. An older TIP-A build
+without the activation-target API exercises ordinary dock visibility. With
+Window Wheel Core and Fly-Pie installed, the probe checks the native task menu
+or, when the replacement setting is available, the window captured by the
+replacement menu on the desktop and in Overview.
 
-Standalone and combined probes ran on GNOME Shell 46.0 and 50.1 using
-disposable Wayland sessions. The combined sessions used two virtual monitors,
-with Fly-Pie 28 on 46.0 and Fly-Pie 33 on 50.1. The GNOME 46 headless fixture
-reported Shell BoxPointer disposal warnings in some runs; the menu and launcher
-assertions completed.
+The standalone probe passed 11 checks on GNOME Shell 46.0 in nested Wayland
+and 50.1 in headless Wayland. The two-monitor headless runs passed 109 checks
+on each version with TIP-A, Desktop Cube Adaptive (`bbb41ba`), V-Shell
+(`30dcf52`), Window Wheel Core testing (`6c00704`) and Fly-Pie (v32 on 46.0,
+`28ea7f4` on 50.1). Both Shell versions also passed the probe with TIP-A
+`4b0de90` before the activation-target API (14 checks) and TIP-A
+`3a1222e` with the original snapshot API (70 checks).
+
+The disposable sessions reported missing system services and the Dbusmenu
+typelib. GNOME 50 logged a startup critical for the missing logind proxy.
+V-Shell logged `ReferenceError: defaultGridModes is not defined` during
+teardown on both Shell versions. The launcher and menu checks passed.
 
 ## Scope
 
