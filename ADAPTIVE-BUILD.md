@@ -120,7 +120,17 @@ checkout without deleting that history or changing personal settings.
 - Workspace navigation uses Mutter workspace activation rather than `Main.activateWindow()`, so Overview stays open. Leaving an icon cancels its pending hover timer. Enabling optional focus adds a focus request after navigation.
 - Adds **Prioritize applications when dock is crowded** (disabled by default). The adaptive dock now uses a staged degradation policy: first try the complete requested dock at the user's preferred icon size; if that does not fit, temporarily hide Show Applications, Trash, and mounted volumes/devices; only if the primary application icons still do not fit are they allowed to shrink; scrolling remains the final fallback once even the minimum icon size is insufficient. User preferences and location monitors stay intact, so secondary items return automatically when space is available again.
 - Crowding is decided from the full desired layout at the preferred/max icon size even while secondary items are hidden, preventing hide/show oscillation and preventing a previously-shrunk dock from convincing itself that secondary items still fit. A small hysteresis margin avoids one-pixel allocation jitter near the threshold.
-- The crowding estimate now measures the complete icon tile, including its theme margins, instead of measuring only its inner button. It also allows for Show Applications' separate tile size, the icon row's spacing, and the separator at the preferred icon size. These gaps previously accumulated until the dock looked crowded while the button remained visible.
+- One fitting policy chooses the rendered icon size and secondary-item visibility.
+  It measures each themed tile at its candidate size, including the separator,
+  Show Applications in its actual container, and padding and spacing at each
+  container level. The planner compares lengths in stage pixels and converts
+  logical icon-size changes using the theme scale factor.
+- The GNOME 46 Wayland layout probe measures both the settled actor length and
+  the actual scroll adjustment, exercising suppression, shrinking, restoration,
+  fixed sizing, and launcher removal. Run
+  `python3 tests/native/dock-lifecycle-run.py --fit --position 3 --scale 2 --output /tmp/dock-fit`
+  for a left dock at 200% scaling; use position 2 for a bottom dock, scale 1 for
+  standard scaling, and `--theme FILE` to load a theme stylesheet.
 - In fixed-icon-size mode this naturally reduces to full-layout → apps-only → scrolling, because icon shrinking is disabled. In adaptive-size mode it becomes full-layout/preferred-size → apps-only/preferred-size → apps-only/shrunk → apps-only/scrolling.
 
 - Adds **Automatically avoid joined monitor edges**. When another display
@@ -128,6 +138,80 @@ checkout without deleting that history or changing personal settings.
   retaining the stored preference. Re-evaluate on monitor changes and restore
   the preferred side when the adjoining display disconnects. This option does
   not alter upstream multi-monitor dock mode.
+
+## Workspace switcher regression checks
+
+Use a GNOME 46 or 50 Wayland session with V-Shell, Custom Hot Corners Extended
+(CHC-E), and Adaptive Workspace Order with its enhanced switcher enabled. Use
+dynamic workspaces and put windows on several workspaces. Test unmodified Dash
+to Dock v110 and the Adaptive build in separate runs with the same workspace
+scroll action. Enable one dock at a time.
+
+1. Invoke the switcher through CHC-E and let it dismiss. Scroll over the dock
+   to switch workspaces, let the popup dismiss, and invoke CHC-E again. In the
+   reported v110 sequence, this second CHC-E invocation raises a TypeError.
+   Invoke a native workspace shortcut, let its popup dismiss, and retry CHC-E
+   to check keyboard recovery. Scroll and dismiss again to check recurrence.
+   With the fix, CHC-E should work immediately after dock dismissal.
+2. Alternate dock scroll, hotcorner and native shortcuts both while the popup
+   is visible and after it dismisses. Check that the enhanced switcher shows
+   the selected workspace and that rapid scroll follows the configured delay.
+3. Disable and re-enable the dock with a dock-created popup still visible.
+   Repeat with a native-created popup while the dock is enabled. Check that
+   the dock's popup closes on disable, that the native popup dismisses normally,
+   and that each caller can recreate a popup. Repeat with the popup already
+   dismissed and check the Shell journal for exceptions.
+4. After a native popup dismisses, remove the final window from an inactive
+   workspace and check that GNOME removes that empty workspace and keeps the
+   trailing empty workspace.
+
+## Minimized launcher integration
+
+Launcher reconciliation uses the same interesting-window filter as dock
+activation. Suppression requires at least one relevant window, and each must
+be minimized and present in the Tasks in Panel Adaptive activation-target
+snapshot. With TIP-A's **Filter tasks to only active workspaces** enabled,
+minimized windows on other workspaces satisfy the condition for unpinned
+launchers even when the snapshot is empty. Sticky windows belong to the
+active workspace and require a target. Grouped buttons cover their
+representative window, and focused-only buttons report no direct activation
+target. A missing snapshot leaves ordinary launcher visibility in effect.
+The dock watches the existing workspace preference independently of task
+membership and resubscribes when Shell rebases the extension order.
+
+Run the isolated launcher probe with D2D-A alone, then with the companion
+extensions installed in the disposable session:
+
+```sh
+python3 tests/native/dock-lifecycle-run.py --launcher-visibility --output /tmp/dock-alone
+python3 tests/native/dock-lifecycle-run.py --launcher-visibility --multi-monitor \
+  --extra-extension /path/to/tasks-in-panel-adaptive \
+  --extra-extension /path/to/vertical-workspaces \
+  --extra-extension /path/to/Desktop-Cube-Adaptive \
+  --extra-extension /path/to/Window-Wheel-Bridge \
+  --extra-extension /path/to/built/Fly-Pie --output /tmp/dock-with-tasks
+```
+
+The probe checks pinning, workspace switches and movement, minimization,
+sticky windows, empty snapshots, grouped and focused-only tasks, monitor
+filtering, dock isolation and extension-order rebasing. An older TIP-A build
+without the activation-target API exercises ordinary dock visibility. With
+Window Wheel Core and Fly-Pie installed, the probe checks the native task menu
+or, when the replacement setting is available, the window captured by the
+replacement menu on the desktop and in Overview.
+
+The standalone probe passed 11 checks on GNOME Shell 46.0 in nested Wayland
+and 50.1 in headless Wayland. The two-monitor headless runs passed 109 checks
+on each version with TIP-A, Desktop Cube Adaptive (`bbb41ba`), V-Shell
+(`30dcf52`), Window Wheel Core testing (`6c00704`) and Fly-Pie (v32 on 46.0,
+`28ea7f4` on 50.1). Both Shell versions also passed the probe with TIP-A
+`4b0de90` before the activation-target API (14 checks) and TIP-A
+`3a1222e` with the original snapshot API (70 checks).
+
+The disposable sessions reported missing system services and the Dbusmenu
+typelib. GNOME 50 logged a startup critical for the missing logind proxy.
+V-Shell logged `ReferenceError: defaultGridModes is not defined` during
+teardown on both Shell versions. The launcher and menu checks passed.
 
 ## Scope
 
@@ -138,3 +222,13 @@ The within-workspace app comparator matches the supplied adaptive Dash-to-Panel 
 The primarily user-tested setup is GNOME 46 on Wayland. Broader version support
 in metadata follows upstream and does not imply that all adaptive behavior has
 been verified across those releases. This public fork is experimental.
+
+## Preferred launcher width
+
+The integer setting stores 100–300% of the themed application button’s normal
+primary-axis length in steps of 5%. Width is reduced at the preferred icon size
+before secondary visibility or the icon size ladder changes. Width returns once
+the full dock fits at the preferred icon size. Show Applications, Trash and mount
+buttons keep their ordinary dimensions. The launcher button and visual tile grow
+on the dock axis while the icon texture and running-indicator canvas remain centered
+at their normal size.

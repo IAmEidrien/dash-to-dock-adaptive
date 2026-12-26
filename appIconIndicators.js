@@ -321,13 +321,20 @@ class RunningIndicatorDefault extends RunningIndicatorBase {
 const IndicatorDrawingArea = GObject.registerClass(
 class IndicatorDrawingArea extends St.DrawingArea {
     vfunc_allocate(box) {
-        if (box.x1 !== 0 || box.y1 !== 0)
+        const stretched = this.launcher?._launcherExtent !== undefined;
+        if (!stretched && (box.x1 !== 0 || box.y1 !== 0))
             return super.vfunc_allocate(box);
 
-        // We assume that the are is a rectangle in the operations below:
-        const size = Math.min(box.get_width(), box.get_height());
-        box.x2 = size;
-        box.y2 = size;
+        // Keep the square canvas aligned with the icon when its tile grows.
+        const width = box.get_width();
+        const height = box.get_height();
+        const size = Math.min(width, height);
+        if (stretched) {
+            box.x1 += (width - size) / 2;
+            box.y1 += (height - size) / 2;
+        }
+        box.x2 = box.x1 + size;
+        box.y2 = box.y1 + size;
         this.set_allocation(box);
 
         return super.vfunc_allocate(box);
@@ -344,6 +351,7 @@ class RunningIndicatorDots extends RunningIndicatorBase {
             x_expand: true,
             y_expand: true,
         });
+        this._area.launcher = source;
 
         // We draw for the bottom case and rotate the canvas for other placements
         // set center of rotations to the center

@@ -116,24 +116,3 @@ test('monitor avoidance respects RTL and the preferred dock monitor', () => {
     f.prefer(1);
     assert.equal(f.getPosition(), f.Side.RIGHT, 'the left neighbour does not occupy the physical right edge');
 });
-
-test('crowding measures the full desired layout at preferred icon size before hiding secondary items', () => {
-    const settings = {adaptiveAppsOnlyWhenCrowded: true, showShowAppsButton: true};
-    const context = {Docking: {DockManager: {settings}}, Main: {overview: {isDummy: false}}};
-    const methods = vm.runInNewContext(`({
-        ${method('dash.js', '_isSecondaryDockApp')},
-        ${method('dash.js', '_shouldUseAdaptiveAppsOnlyMode')},
-    })`, context);
-    const calls = [];
-    const dash = {...methods, iconSize: 24, _availableIconSizes: [16, 24, 48],
-        _dockWouldExceedIconSize(...args) { calls.push(args); return true; }};
-    const apps = [{id: 'primary'}, {isTrash: true}, {location: '/media/disk'}];
-    assert.equal(dash._shouldUseAdaptiveAppsOnlyMode(apps, 1), true);
-    assert.deepEqual(calls, [[3, true, true, 48]], 'neither the shrunken size nor apps-only count is used');
-    settings.adaptiveAppsOnlyWhenCrowded = false;
-    assert.equal(dash._shouldUseAdaptiveAppsOnlyMode(apps, 1), false);
-    settings.adaptiveAppsOnlyWhenCrowded = true;
-    settings.showShowAppsButton = false;
-    assert.equal(dash._shouldUseAdaptiveAppsOnlyMode([apps[0]], 1), false);
-    assert.equal(calls.length, 1, 'no secondary targets means nothing can be hidden');
-});

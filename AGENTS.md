@@ -83,7 +83,8 @@ up on disable; callbacks firing later are not a substitute for cleanup.
 
 ## Upstream updates and delivery
 
-The public fork's working/default branch is `master`, matching upstream. The
+Develop on persistent `testing`; the public fork's default/release branch is
+`master`, matching upstream. Follow `TESTING-WORKFLOW.md` for promotion. The
 old private snapshot repository has its separate `main` history. Do not claim
 that history was transferred unchanged or offer an ordinary pull between the
 unrelated branches. See GIT-WORKFLOW.md for the one-time branch migration.

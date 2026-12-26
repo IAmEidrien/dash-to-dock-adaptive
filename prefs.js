@@ -232,6 +232,9 @@ const DockSettings = GObject.registerClass({
         if (this._scrollDelayVisibilitySignal)
             this._settings.disconnect(this._scrollDelayVisibilitySignal);
         this._scrollDelayVisibilitySignal = 0;
+        if (this._clickActionSignal)
+            this._settings.disconnect(this._clickActionSignal);
+        this._clickActionSignal = 0;
         if (this._dock_size_timeout) {
             GLib.source_remove(this._dock_size_timeout);
             delete this._dock_size_timeout;
@@ -631,6 +634,19 @@ const DockSettings = GObject.registerClass({
             iconSizeScale.set_inverted(true);
         }
 
+        const launcherWidth = this._builder.get_object('preferred_launcher_width_scale');
+        const widthKey = 'preferred-launcher-width';
+        const widthAdjustment = launcherWidth.adjustment;
+        launcherWidth.set_format_value_func((_, width) => `${5 * Math.round(width / 5)}%`);
+        this._settings.bind(widthKey, widthAdjustment, 'value', Gio.SettingsBindFlags.GET);
+        widthAdjustment.connect('value-changed', adjustment => {
+            const width = 5 * Math.round(adjustment.value / 5);
+            if (adjustment.value !== width)
+                adjustment.value = width;
+            if (width !== this._settings.get_int(widthKey))
+                this._settings.set_int(widthKey, width);
+        });
+
         this._settings.bind('icon-size-fixed',
             this._builder.get_object('icon_size_fixed_checkbutton'),
             'active',
@@ -862,18 +878,20 @@ const DockSettings = GObject.registerClass({
             'sensitive',
             Gio.SettingsBindFlags.DEFAULT);
 
-        // Quit (11) is intentionally absent from the primary-click menu.
-        const clickAction = this._settings.get_enum('click-action');
-        let clickActionIndex = clickAction;
-        if (clickAction === 12)
-            clickActionIndex = 11;
-        else if (clickAction === 11)
-            clickActionIndex = -1;
-        this._builder.get_object('click_action_combo').set_active(clickActionIndex);
-        this._builder.get_object('click_action_combo').connect('changed', widget => {
+        // Quit is intentionally absent from the primary-click menu.
+        const quitAction = 11;
+        const clickActionCombo = this._builder.get_object('click_action_combo');
+        const syncClickAction = () => {
+            const action = this._settings.get_enum('click-action');
+            clickActionCombo.set_active(action === quitAction ? -1 : action - Number(action > quitAction));
+        };
+        syncClickAction();
+        this._clickActionSignal = this._settings.connect('changed::click-action', syncClickAction);
+        clickActionCombo.connect('changed', widget => {
             const selected = widget.get_active();
-            if (selected >= 0)
-                this._settings.set_enum('click-action', selected === 11 ? 12 : selected);
+            const action = selected + Number(selected >= quitAction);
+            if (selected >= 0 && action !== this._settings.get_enum('click-action'))
+                this._settings.set_enum('click-action', action);
         });
 
         this._builder.get_object('icon_size_fixed_checkbutton').connect('toggled', () => {

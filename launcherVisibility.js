@@ -14,3 +14,10 @@ export function visibleWindow(window, settings) {
 export function visibleApp(app, settings) {
     return !settings.hiddenApplications.includes(app.get_id());
 }
+
+export function minimizedWindowsRepresented(windows, displayedTaskWindows, workspaceFilter = null) {
+    return displayedTaskWindows !== null && windows.length > 0 &&
+        windows.every(window => window.minimized &&
+            (displayedTaskWindows.has(window) ||
+                (workspaceFilter && !window.located_on_workspace(workspaceFilter))));
+}

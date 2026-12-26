@@ -530,7 +530,12 @@ const DockedDash = GObject.registerClass({
         this._themeManager.destroy();
         this._intellihide.destroy();
         this.dash.destroy();
-        this._workspaceSwitcherPopup?.destroy();
+        const popup = this._workspaceSwitcherPopup;
+        if (popup) {
+            popup.destroy();
+            // Dock teardown can disconnect the popup signal before this runs.
+            this._clearWorkspaceSwitcherPopup(popup);
+        }
         delete this._staticBox;
 
         if (this._marginLater) {
@@ -557,6 +562,14 @@ const DockedDash = GObject.registerClass({
             GLib.source_remove(this._optionalScrollWorkspaceSwitchDeadTimeId);
             delete this._optionalScrollWorkspaceSwitchDeadTimeId;
         }
+    }
+
+    _clearWorkspaceSwitcherPopup(popup) {
+        if (this._workspaceSwitcherPopup === popup)
+            delete this._workspaceSwitcherPopup;
+        // Shell and other switcher callers use null for an empty slot.
+        if (Main.wm._workspaceSwitcherPopup === popup)
+            Main.wm._workspaceSwitcherPopup = null;
     }
 
     _prepareStartupAnimation() {
@@ -1552,14 +1565,12 @@ const DockedDash = GObject.registerClass({
                         Main.wm._workspaceSwitcherPopup =
                             global.workspace_manager.workspace_grid.getWorkspaceSwitcherPopup();
                     } else {
-                        Main.wm._workspaceSwitcherPopup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
-                        this._workspaceSwitcherPopup = Main.wm._workspaceSwitcherPopup;
+                        const popup = new WorkspaceSwitcherPopup.WorkspaceSwitcherPopup();
+                        Main.wm._workspaceSwitcherPopup = popup;
+                        this._workspaceSwitcherPopup = popup;
 
-                        this._signalsHandler.add(Main.wm._workspaceSwitcherPopup, 'destroy', actor => {
-                            delete this._workspaceSwitcherPopup;
-                            if (Main.wm._workspaceSwitcherPopup === actor)
-                                delete Main.wm._workspaceSwitcherPopup;
-                        });
+                        this._signalsHandler.add(popup, 'destroy',
+                            actor => this._clearWorkspaceSwitcherPopup(actor));
                     }
                 }
                 // Set the actor non reactive, so that it doesn't prevent the
